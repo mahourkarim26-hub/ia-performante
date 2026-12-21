@@ -12,6 +12,7 @@
     { "src": "/api/create-checkout-session", "dest": "/api/create-checkout-session.js" },
     { "src": "/api/stripe-webhook", "dest": "/api/stripe-webhook.js" },
     { "src": "/api/create-portal-session", "dest": "/api/create-portal-session.js" },
-    { "src": "/(.*)", "dest": "/public/$1" }
+    { "src": "/(.*\\.(js|css|svg|png|jpg|jpeg|webp|json|xml|txt|ico|woff2?))$", "dest": "/public/$1" },
+    { "src": "/(.*)", "dest": "/public/index.html" }
   ]
 }
