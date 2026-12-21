@@ -1,20 +1,24 @@
 {
   "name": "IA Performante",
   "short_name": "IA",
+  "lang": "fr",
+  "description": "Assistant IA moderne : chat, vision, génération d'images, PDF et recherche web.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#080f0a",
+  "theme_color": "#0b1610",
   "icons": [
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }
