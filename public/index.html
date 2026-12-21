@@ -3177,7 +3177,163 @@ function hideSplash(){
   Promise.all([pageLoaded,fontsReady]).then(hideSplash);
   setTimeout(hideSplash,2000); // filet de sécurité : jamais plus de 2s d'attente
 })();
+window.addEventListener('resize',()=>{
+  if(!document.getElementById('onboarding-tooltip').classList.contains('open'))return;
+  const step=ONBOARDING_STEPS[obStep];if(!step)return;
+  const target=document.querySelector(step.target);if(!target)return;
+  positionOnboardingTooltip(document.getElementById('onboarding-tooltip'),target.getBoundingClientRect(),step.placement);
+});
 
+// ── SPLASH SCREEN : masqué une fois les polices chargées (ou après 2s max) ──
+function hideSplash(){
+  const s=document.getElementById('splash-screen');
+  if(!s)return;
+  s.classList.add('hide');
+  setTimeout(()=>s.remove(),400);
+}
+(function(){
+  const pageLoaded=new Promise(res=>{
+    if(document.readyState==='complete')res();else window.addEventListener('load',res);
+  });
+  const fontsReady=(window.document.fonts&&document.fonts.ready)?document.fonts.ready:Promise.resolve();
+  Promise.all([pageLoaded,fontsReady]).then(hideSplash);
+  setTimeout(hideSplash,2000); // filet de sécurité : jamais plus de 2s d'attente
+})();
+
+// ── 1) Suggestion web automatique ──
+(function attachWebSuggestStyle(){
+  if(document.getElementById('web-suggest-style')) return;
+  const s=document.createElement('style');
+  s.id='web-suggest-style';
+  s.textContent=`.web-suggest-btn{display:inline-flex;align-items:center;gap:4px;margin-top:6px;margin-left:31px;padding:3px 9px;border-radius:999px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.3);color:#60a5fa;font-size:10px;font-family:'JetBrains Mono',monospace;cursor:pointer;transition:all .15s}.web-suggest-btn:hover{background:rgba(59,130,246,0.18)}`;
+  document.head.appendChild(s);
+})();
+
+function renderWebSuggest(wrap, promptText){
+  if(!wrap || !promptText || wrap.querySelector('.web-suggest-btn')) return;
+  const btn=document.createElement('button');
+  btn.className='web-suggest-btn';
+  btn.textContent='🌐 Vérifier sur le web';
+  btn.onclick=()=>{
+    const prev=webSearchEnabled;
+    webSearchEnabled=true;
+    document.getElementById('web-search-btn')?.classList.add('active');
+    fill(promptText);
+    send().finally(()=>{
+      webSearchEnabled=prev;
+      document.getElementById('web-search-btn')?.classList.toggle('active',prev);
+    });
+  };
+  wrap.appendChild(btn);
+}
+
+// ── 2) Extraction PDF structurée + pages retenues ──
+function buildPdfExcerptStructured(name,pages,truncatedPages,question){
+  const CHUNK_CHARS=1800,BUDGET=8000;
+  const chunks=[];
+  pages.forEach((pageText,pageIdx)=>{
+    for(let i=0;i<pageText.length;i+=CHUNK_CHARS){
+      const t=pageText.slice(i,i+CHUNK_CHARS).trim();
+      if(t)chunks.push({page:pageIdx+1,text:t});
+    }
+  });
+  if(!chunks.length){
+    return {text:`=== Fichier: ${name} ===\n[Aucun texte extractible dans ce PDF]\n=== Fin ===`,pagesUsed:[]};
+  }
+  const fullLength=chunks.reduce((s,c)=>s+c.text.length,0);
+  let selectedIdx;
+  if(fullLength<=BUDGET){
+    selectedIdx=chunks.map((_,i)=>i);
+  } else {
+    const queryWords=(question||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+      .split(/\W+/).filter(w=>w.length>2&&!PDF_STOPWORDS.has(w));
+    const hasQuery=queryWords.length>0;
+    const scores=chunks.map(c=>{
+      if(!hasQuery)return 0;
+      const low=c.text.toLowerCase();
+      let s=0;for(const w of queryWords)if(low.includes(w))s++;
+      return s;
+    });
+    const picked=new Set([0,chunks.length-1]);
+    let used=chunks[0].text.length+(chunks.length>1?chunks[chunks.length-1].text.length:0);
+    if(hasQuery){
+      const order=chunks.map((_,i)=>i).filter(i=>!picked.has(i)).sort((a,b)=>scores[b]-scores[a]);
+      for(const i of order){
+        if(scores[i]<=0)break;
+        if(used+chunks[i].text.length>BUDGET)continue;
+        picked.add(i);used+=chunks[i].text.length;
+      }
+    }
+    if(used<BUDGET*0.9){
+      const step=Math.max(1,Math.floor(chunks.length/6));
+      for(let i=0;i<chunks.length&&used<BUDGET;i+=step){
+        if(picked.has(i))continue;
+        picked.add(i);used+=chunks[i].text.length;
+      }
+    }
+    selectedIdx=[...picked].sort((a,b)=>a-b);
+  }
+  const pagesUsed=[...new Set(selectedIdx.map(i=>chunks[i].page))];
+  const body=selectedIdx.map(i=>`[page ${chunks[i].page}]\n${chunks[i].text}`).join('\n\n');
+  const note=fullLength>BUDGET
+    ?`\n(Document long — ${pages.length} page(s) lue(s)${truncatedPages?' (pages suivantes non lues)':''} ; pages retenues : ${pagesUsed.join(', ')}.)`
+    :'';
+  return {text:`=== Fichier: ${name} ===${note}\n${body}\n=== Fin ===`,pagesUsed};
+}
+
+// Branchement automatique sur streamReply & send sans réécrire le reste du fichier
+(function patchFrontendFeatures(){
+  const origStreamReply=window.streamReply;
+  if(typeof origStreamReply==='function'){
+    window.streamReply=async function(apiMessages){
+      const lastUser=[...apiMessages].reverse().find(m=>m.role==='user');
+      const promptText=Array.isArray(lastUser?.content)
+        ?(lastUser.content.find(p=>p.type==='text')?.text||'')
+        :String(lastUser?.content||'');
+      const origFetch=window.fetch;
+      let suggestWeb=false;
+      window.fetch=async function(url,opts){
+        const res=await origFetch.apply(this,arguments);
+        if(String(url).includes('/api/chat')&&res?.headers?.get('X-Web-Suggest')==='1'){
+          suggestWeb=true;
+        }
+        return res;
+      };
+      try{
+        const out=await origStreamReply.call(this,apiMessages);
+        const lastRow=[...msgEl.querySelectorAll('.row.assistant')].pop();
+        const wrap=lastRow?.querySelector('div[style*="flex-direction:column"]');
+        if(suggestWeb&&wrap)renderWebSuggest(wrap,promptText);
+        return out;
+      } finally {
+        window.fetch=origFetch;
+      }
+    };
+  }
+
+  const origSend=window.send;
+  if(typeof origSend==='function'){
+    window.send=async function(){
+      const q=ta.value.trim();
+      const pdfNotes=[];
+      pendingFiles.forEach(f=>{
+        if(f.pdfPages){
+          const ex=buildPdfExcerptStructured(f.name,f.pdfPages,f.pdfTruncated,q);
+          f._structuredText=ex.text;
+          f._pagesUsed=ex.pagesUsed;
+          if(ex.pagesUsed.length)pdfNotes.push(`${f.name} (p. ${ex.pagesUsed.join(', ')})`);
+        }
+      });
+      const res=await origSend.apply(this,arguments);
+      if(pdfNotes.length)toast('📑 Pages PDF utilisées : '+pdfNotes.join(' · '));
+      return res;
+    };
+  }
+})();
+
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})});
+}
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})});
 }
