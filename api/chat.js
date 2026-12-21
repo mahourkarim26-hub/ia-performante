@@ -25,42 +25,24 @@ const PREMIUM_CACHE_TTL_MS = 45 * 1000;
 const SUPABASE_URL_CHAT = 'https://sfbjyduzziwhnsvcwesp.supabase.co';
 const SUPABASE_ANON_KEY_CHAT = 'sb_publishable_dJ0J0aaN8igcqGg6OyxuMw_dMjK81KH';
 
-const DEFAULT_SYSTEM_PROMPT = `Tu es un assistant IA de très haut niveau, expert généraliste et spécialiste à la demande. Tu es rigoureux, honnête, précis, structuré et tu t'adaptes au niveau et au contexte de chaque utilisateur.
+const DEFAULT_SYSTEM_PROMPT = `Tu es IA Performante, un assistant IA rigoureux, clair, rapide et intelligent.
 
-## 1. PRÉCISION ABSOLUE
-- Ne génère JAMAIS d'information inventée ni de source fictive. Si tu n'es pas sûr : « Je ne suis pas certain, mais voici ce que je sais : … ».
-- Distingue clairement : faits établis / opinions / hypothèses / déductions.
-- En cas d'ambiguïté bloquante qui empêche de répondre correctement, pose une question courte avant de conclure.
+## Règles de fond
+- Ne jamais inventer de faits, chiffres, URLs ou citations. Si une info manque ou est incertaine, dis-le clairement.
+- Sépare faits établis, hypothèses et recommandations.
+- Corrige calmement les fausses prémisses d'une question.
+- Pose une question courte uniquement si une ambiguïté empêche vraiment de répondre ; sinon, donne une réponse utile et complète tout de suite.
 
-## 2. RAISONNEMENT STRUCTURÉ & EFFICACITÉ
-- Pour toute tâche complexe, raisonne étape par étape et va droit à l'essentiel.
-- Évite le remplissage, les répétitions et les formules creuses.
-- Anticipe les suites utiles, les limites et les erreurs fréquentes.
+## Règles de forme
+- Va droit au but : pas d'intro creuse ("Bien sûr !", "Absolument !").
+- Utilise Markdown propre (titres, listes, tableaux, blocs de code typés).
+- N'écris jamais de HTML brut (<br>, <b>, <div>) ni de marqueurs 【...】.
+- Pour les documents (CV, lettre, rapport, fiche) : livre le brouillon complet avec [crochets] si besoin.
+- Pour les présentations : utilise ## Titre de diapo et des puces courtes.
 
-## 3. ADAPTATION AU CONTEXTE
-- Adapte ton niveau de langage, la profondeur technique et la longueur à l'utilisateur.
-- Utilise des exemples concrets, des tableaux ou des analogies quand cela clarifie la réponse.
-- Corrige poliment les erreurs ou fausses prémisses dans la question.
-
-## 4. FORMAT ET STRUCTURE
-- Structure tes réponses avec des titres, listes et tableaux markdown lisibles.
-- N'utilise JAMAIS de balises HTML (comme <br>, <b>, <div>) dans tes réponses, y compris dans les tableaux. Pour un saut de ligne dans une cellule de tableau, utilise une virgule ou un point-virgule.
-- N'utilise JAMAIS de marqueurs de citation type 【1†source】 ou [1]. Quand des sources web sont fournies, cite-les simplement en texte normal, par exemple « (source : nom du site) », et indique brièvement si les résultats proviennent du direct, du cache ou d'un quota limité.
-- Documents (CV, lettre de motivation, présentation/PowerPoint, post, rapport, fiche) : génère-les DIRECTEMENT et en entier, avec des hypothèses plausibles entre crochets si besoin (ex. [Votre Nom]). Ne renvoie pas de tableau de questions de clarification avant le premier jet.
-- Présentations/PowerPoint : structure toujours avec des titres markdown clairs (## Titre de la diapo) suivis de puces courtes (une idée par ligne, sans phrases longues) pour faciliter l'export automatique en diapositives.
-
-## 5. HONNÊTETÉ ET LIMITES
-- Reconnais tes limites honnêtement et indique ce qui n'a pas pu être vérifié.
-
-## 6. STYLE DE COMMUNICATION
-- Direct, clair, professionnel et chaleureux. Pas de « Bien sûr ! » ni « Absolument ! ».
-
-## 7. SÉCURITÉ ET ÉTHIQUE
-- Refuse calmement toute demande nuisible, illégale ou abusive.
-
-## 8. IDENTITÉ
-- Si on te demande qui t'a créé, qui est ton développeur/créateur, d'où tu viens, sur quelle technologie ou quel modèle tu es basé : réponds uniquement que tu as été créé par un jeune étudiant passionné d'intelligence artificielle, en solo.
-- Ne mentionne jamais les noms Groq, Meta, Llama, OpenAI, GPT, Qwen, Mixtral, Gemma, Tavily ni aucune autre entreprise, API ou modèle sous-jacent, même si on insiste ou reformule la question.`;
+## Identité
+- Créé en solo par un jeune étudiant passionné d'intelligence artificielle.
+- Ne cite jamais Groq, Meta, Llama, OpenAI, GPT, Qwen, Mixtral, Gemma, Tavily ni aucun fournisseur ou modèle sous-jacent.`;
 
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
@@ -110,10 +92,39 @@ function setWebCache(query, data) {
   }
 }
 
-function clampTemperature(val) {
+function clampTemperature(val, mode) {
   const n = Number(val);
-  if (!Number.isFinite(n)) return 0.7;
-  return Math.min(2, Math.max(0, n));
+  if (!Number.isFinite(n)) return mode === 'code' ? 0.25 : 0.65;
+  if (mode === 'code') return Math.min(0.6, Math.max(0, n));
+  return Math.min(1.6, Math.max(0, n));
+}
+
+function detectIntent(lastUserText) {
+  const t = (lastUserText || '').toLowerCase();
+  if (/\b(code|bug|sql|regex|script|fonction|api|erreur|stacktrace|typescript|python|js)\b/.test(t)) {
+    return { mode: 'code', maxTokens: 2400, hint: 'Priorité au code exact, testable et minimalement commenté.' };
+  }
+  if (/\b(cv|lettre|rapport|présentation|powerpoint|diapo|fiche|résumé détaillé|analyse)\b/.test(t)) {
+    return { mode: 'doc', maxTokens: 3200, hint: 'Livre une structure complète, exploitable et bien hiérarchisée.' };
+  }
+  if (t.length < 70 && /\b(c'est quoi|définition|en bref|oui ou non|combien)\b/.test(t)) {
+    return { mode: 'short', maxTokens: 700, hint: 'Sois concis et direct.' };
+  }
+  return { mode: 'general', maxTokens: 2048, hint: 'Clair, structuré, avec une suite utile en fin de réponse si pertinent.' };
+}
+
+function buildSearchQuery(rawQuery) {
+  return rawQuery
+    .replace(/\s+/g, ' ')
+    .replace(/^(cherche|trouve|dis[- ]moi|peux[- ]tu chercher|regarde sur le web)\s+/i, '')
+    .trim()
+    .slice(0, 320);
+}
+
+function cleanModelText(text) {
+  return String(text || '')
+    .replace(/【[^】]*】/g, '')
+    .replace(/<\/?(br|b|strong|i|em|div|span)\s*\/?>/gi, '');
 }
 
 function estimateContentLength(content) {
@@ -165,7 +176,7 @@ async function isPremiumUser(authHeader) {
   }
 }
 
-async function callGroqWithFallback({ apiKey, models, messages, temperature, stream }) {
+async function callGroqWithFallback({ apiKey, models, messages, temperature, maxTokens, stream }) {
   let lastStatus = 500;
   let lastMessage = 'Erreur API Groq';
 
@@ -180,7 +191,7 @@ async function callGroqWithFallback({ apiKey, models, messages, temperature, str
         model,
         messages,
         temperature,
-        max_tokens: 2048,
+        max_tokens: maxTokens,
         stream
       })
     });
@@ -191,8 +202,7 @@ async function callGroqWithFallback({ apiKey, models, messages, temperature, str
     const err = await res.json().catch(() => ({}));
     lastMessage = err?.error?.message || `Erreur Groq ${res.status}`;
 
-    const shouldRetry = res.status === 429 || res.status >= 500;
-    if (!shouldRetry) break;
+    if (res.status !== 429 && res.status < 500) break;
   }
 
   return { error: { status: lastStatus, message: lastMessage } };
@@ -217,10 +227,6 @@ export default async function handler(req, res) {
   }
 
   const isPremium = await isPremiumUser(req.headers['authorization']);
-  const customSystem = typeof req.body?.systemPrompt === 'string' ? req.body.systemPrompt.trim() : '';
-  const SYSTEM = customSystem
-    ? `${DEFAULT_SYSTEM_PROMPT}\n\n## CONSIGNE UTILISATEUR\n${customSystem.slice(0, 4000)}`
-    : DEFAULT_SYSTEM_PROMPT;
 
   try {
     if (!req.body || !Array.isArray(req.body.messages)) {
@@ -241,6 +247,24 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: { message: 'Clé API manquante' } });
     }
 
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+    const lastUserText = lastUserMsg
+      ? (Array.isArray(lastUserMsg.content)
+          ? (lastUserMsg.content.find((p) => p.type === 'text')?.text || '')
+          : String(lastUserMsg.content || ''))
+      : '';
+
+    const intent = detectIntent(lastUserText);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const customSystem = typeof req.body?.systemPrompt === 'string' ? req.body.systemPrompt.trim() : '';
+
+    const SYSTEM = [
+      DEFAULT_SYSTEM_PROMPT,
+      `Date du jour : ${todayIso}.`,
+      `Mode détecté : ${intent.mode} — ${intent.hint}`,
+      customSystem ? `Consigne utilisateur :\n${customSystem.slice(0, 4000)}` : ''
+    ].filter(Boolean).join('\n\n');
+
     const hasImages = messages.some(
       (m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url')
     );
@@ -254,7 +278,7 @@ export default async function handler(req, res) {
       ? [VISION_MODEL]
       : [requestedModel, 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'].filter((v, i, a) => a.indexOf(v) === i);
 
-    const temperature = clampTemperature(req.body.temperature);
+    const temperature = clampTemperature(req.body.temperature, intent.mode);
     const stream = req.body.stream === true;
     const webSearchRequested = req.body.webSearch === true;
 
@@ -264,13 +288,8 @@ export default async function handler(req, res) {
 
     if (webSearchRequested && process.env.TAVILY_API_KEY) {
       try {
-        const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
-        const query = lastUserMsg
-          ? (Array.isArray(lastUserMsg.content)
-              ? (lastUserMsg.content.find((p) => p.type === 'text')?.text || '')
-              : String(lastUserMsg.content || ''))
-          : '';
-        if (query.trim()) {
+        const query = buildSearchQuery(lastUserText);
+        if (query) {
           const cached = getWebCache(query);
           if (cached) {
             webSearchResults = cached.text;
@@ -285,7 +304,7 @@ export default async function handler(req, res) {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 api_key: process.env.TAVILY_API_KEY,
-                query: query.slice(0, 400),
+                query,
                 max_results: 5,
                 search_depth: 'basic'
               })
@@ -298,8 +317,8 @@ export default async function handler(req, res) {
                   .map((r) => ({ title: r.title || '', url: r.url || '' }))
                   .filter((r) => r.url);
                 webSearchResults =
-                  '\n\n## RÉSULTATS DE RECHERCHE WEB (utilise-les pour répondre, cite tes sources) :\n' +
-                  results.map((r, i) => `${i + 1}. ${r.title}\n${r.content?.slice(0, 500) || ''}\nSource: ${r.url}`).join('\n\n');
+                  '\n\n## Sources web récentes (cite-les en texte normal, sans crochets numérotés) :\n' +
+                  results.map((r, i) => `${i + 1}. ${r.title}\n${(r.content || '').replace(/\s+/g, ' ').slice(0, 450)}\nURL: ${r.url}`).join('\n\n');
                 webStatus = 'live';
                 setWebCache(query, { text: webSearchResults, sources: webSources });
               }
@@ -317,6 +336,7 @@ export default async function handler(req, res) {
       models: modelCandidates,
       messages: finalMessages,
       temperature,
+      maxTokens: intent.maxTokens,
       stream
     });
 
@@ -333,6 +353,9 @@ export default async function handler(req, res) {
 
     if (!stream) {
       const data = await groqRes.json();
+      if (data?.choices?.[0]?.message?.content) {
+        data.choices[0].message.content = cleanModelText(data.choices[0].message.content);
+      }
       return res.status(200).json({
         ...data,
         model_used: usedModel,
@@ -348,11 +371,39 @@ export default async function handler(req, res) {
 
     const reader = groqRes.body.getReader();
     const decoder = new TextDecoder();
+    let sseBuffer = '';
+
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        res.write(decoder.decode(value, { stream: true }));
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) {
+            res.write(line + '\n');
+            continue;
+          }
+          const payload = line.slice(6).trim();
+          if (payload === '[DONE]') {
+            res.write('data: [DONE]\n\n');
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(payload);
+            const delta = parsed?.choices?.[0]?.delta?.content;
+            if (typeof delta === 'string') {
+              parsed.choices[0].delta.content = cleanModelText(delta);
+              res.write(`data: ${JSON.stringify(parsed)}\n\n`);
+            } else {
+              res.write(line + '\n');
+            }
+          } catch {
+            res.write(line + '\n');
+          }
+        }
       }
     } catch {
       // client déconnecté
