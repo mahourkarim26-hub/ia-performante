@@ -97,6 +97,11 @@ function setWebCache(query, data) {
   }
 }
 
+function needsWebHint(text) {
+  const t = (text || '').toLowerCase();
+  return /\b(aujourd'hui|actu|actualité|prix|cours|bourse|résultat|score|élection|sortie|version|2025|2026|2027|dernier|dernière|maintenant|en ce moment)\b/.test(t);
+}
+
 function clampTemperature(val, mode) {
   const n = Number(val);
   if (!Number.isFinite(n)) {
@@ -321,7 +326,7 @@ export default async function handler(req, res) {
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Access-Control-Expose-Headers', 'X-Web-Status, X-Web-Sources, X-Model-Used, X-Intent-Mode, X-Response-Time');
+  res.setHeader('Access-Control-Expose-Headers', 'X-Web-Status, X-Web-Sources, X-Web-Suggest, X-Model-Used, X-Intent-Mode, X-Response-Time');
   res.setHeader('Vary', 'Origin');
 
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -387,6 +392,7 @@ export default async function handler(req, res) {
     const temperature = clampTemperature(req.body.temperature, intent.mode);
     const stream = req.body.stream === true;
     const webSearchRequested = req.body.webSearch === true;
+    const suggestWeb = !webSearchRequested && needsWebHint(lastUserText);
 
     let webSearchResults = '';
     let webSources = [];
@@ -453,6 +459,7 @@ export default async function handler(req, res) {
     res.setHeader('X-Model-Used', usedModel);
     res.setHeader('X-Intent-Mode', intent.mode);
     res.setHeader('X-Response-Time', String(Date.now() - startedAt));
+    if (suggestWeb) res.setHeader('X-Web-Suggest', '1');
     if (webStatus) res.setHeader('X-Web-Status', webStatus);
     const encodedSources = encodeSourcesHeader(webSources);
     if (encodedSources) res.setHeader('X-Web-Sources', encodedSources);
@@ -466,6 +473,7 @@ export default async function handler(req, res) {
         ...data,
         model_used: usedModel,
         intent_mode: intent.mode,
+        web_suggest: suggestWeb,
         web_sources: webSources,
         web_status: webStatus
       });
